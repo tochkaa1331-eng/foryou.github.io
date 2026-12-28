@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>для тебя:</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0c0408;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor("#0c0408");
+      if (tg.setBackgroundColor) tg.setBackgroundColor("#0c0408");
+    }
+
+    const WORD = "ЛЮБОВЬ♥";
+    const TITLE_TEXT = "для тебя:";
+    const LOVE_TEXT = "Я люблю тебя";
+    const COLS = 64;
+    const ROWS = 40;
+    const CYCLE = 15.0;
+
+    const CODE_PREVIEW = [
+      ["def heart_point(u, v, bloom):", "#ff7aa2"],
+      ["    x = 16 * (math.sin(u) ** 3)", "#f4d7e1"],
+      ["    y = 13 * math.cos(u) - 5 * math.cos(2 * u)", "#f4d7e1"],
+      ["    y -= 2 * math.cos(3 * u) + math.cos(4 * u)", "#f4d7e1"],
+      ["    scale = (0.35 + 0.65 * bloom) * v", "#ffd166"],
+      ["    z = math.sqrt(max(0.0, 1.0 - v * v)) * 6.5", "#f4d7e1"],
+      ["    return x * scale, -y * scale, z * bloom", "#9bf6ff"],
+      ["", "#f4d7e1"],
+      ["def shade(nx, ny, nz):", "#ff7aa2"],
+      ["    diff = max(0.0, nx * -0.45 + ny * -0.55 + nz * 0.70)", "#f4d7e1"],
+      ["    rim = (1.0 - abs(ny)) ** 2 * 0.35", "#f4d7e1"],
+      ["    return min(1.0, 0.14 + 0.78 * diff + rim)", "#9bf6ff"],
+    ];
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    const ambient = Array.from({ length: 26 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      r: 2 + Math.random() * 4,
+      vy: 0.008 + Math.random() * 0.015,
+      phase: Math.random() * Math.PI * 2,
+    }));
+
+    function easeOutCubic(x) {
+      const c = Math.max(0, Math.min(1, x));
+      return 1 - (1 - c) ** 3;
+    }
+
+    function pinkShade(light, alpha = 1) {
+      const l = Math.max(0, Math.min(1, light));
+      const r = Math.round(75 + 180 * l);
+      const g = Math.round(12 + 125 * (l ** 1.7));
+      const b = Math.round(38 + 142 * (l ** 1.45));
+      return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+    }
+
+    function shade(nx, ny, nz) {
+      const diff = Math.max(0, nx * -0.45 + ny * -0.55 + nz * 0.7);
+      const rim = (1 - Math.abs(ny)) ** 2 * 0.35;
+      return Math.min(1, 0.14 + 0.78 * diff + rim);
+    }
+
+    function heartPoint(u, v, bloom) {
+      const hx = 16 * (Math.sin(u) ** 3);
+      const hy =
+        13 * Math.cos(u) -
+        5 * Math.cos(2 * u) -
+        2 * Math.cos(3 * u) -
+        Math.cos(4 * u);
+      const pulse = 1 + 0.035 * Math.sin(bloom * Math.PI * 4);
+      const scale = (0.28 + 0.72 * bloom) * v * pulse;
+      const hz = Math.sqrt(Math.max(0, 1 - v * v)) * 6.5 * (0.4 + 0.6 * bloom);
+      return [hx * scale, -hy * scale, hz];
+    }
+
+    function buildHeartCells(t) {
+      const bloom = easeOutCubic((t - 0.5) / 3.8);
+      const yaw = t * 0.45;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+
+      const zbuf = new Float32Array(COLS * ROWS).fill(Infinity);
+      const lights = new Float32Array(COLS * ROWS).fill(-1);
+
+      for (const side of [-1, 1]) {
+        for (let ui = 0; ui < 88; ui++) {
+          const u = (ui / 88) * Math.PI * 2;
+          for (let vi = 1; vi <= 18; vi++) {
+            const v = vi / 18;
+            let [x, y, z] = heartPoint(u, v, bloom);
+            z *= side;
+
+            const rx = x * cosY + z * sinY;
+            const rz = -x * sinY + z * cosY;
+            const depth = 42 - rz;
+            const sx = Math.floor(COLS / 2 + rx * 1.48);
+            const sy = Math.floor(ROWS / 2 + (y - 1.5) * 0.92);
+
+            if (sx >= 0 && sx < COLS && sy >= 0 && sy < ROWS) {
+              const idx = sy * COLS + sx;
+              if (depth < zbuf[idx]) {
+                const len = Math.hypot(rx, y, rz) + 1e-6;
+                let l = shade(rx / len, y / len, rz / len);
+                if (v < 0.25) l = Math.min(1, l + 0.22);
+                zbuf[idx] = depth;
+                lights[idx] = l;
+              }
+            }
+          }
+        }
+      }
+
+      const cells = [];
+      for (let gy = 0; gy < ROWS; gy++) {
+        for (let gx = 0; gx < COLS; gx++) {
+          const l = lights[gy * COLS + gx];
+          if (l >= 0) cells.push({ gx, gy, l });
+        }
+      }
+      return cells;
+    }
+
+    let particles = [];
+    let dissolving = false;
+    let lastCycle = -1;
+    let lastTime = performance.now();
+    let elapsed = 0;
+
+    function frame(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      elapsed += dt;
+
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      const scale = Math.min(W / 540, H / 760);
+      const ox = (W - 540 * scale) / 2;
+      const oy = (H - 760 * scale) / 2;
+
+      const cycleIdx = Math.floor(elapsed / CYCLE);
+      const t = elapsed % CYCLE;
+      if (cycleIdx !== lastCycle) {
+        lastCycle = cycleIdx;
+        dissolving = false;
+        particles = [];
+      }
+
+      ctx.fillStyle = "#0c0408";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.scale(scale, scale);
+
+      ctx.fillStyle = "#1b0711";
+      ctx.beginPath();
+      ctx.ellipse(270, 290, 185, 195, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (const orb of ambient) {
+        orb.y -= orb.vy * dt;
+        if (orb.y < -0.03) {
+          orb.y = 1.03;
+          orb.x = Math.random();
+        }
+        const px = orb.x * 540 + Math.sin(elapsed + orb.phase) * 8;
+        const py = orb.y * 760;
+        ctx.fillStyle = "#3b1024";
+        ctx.beginPath();
+        ctx.arc(px, py, orb.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const cellW = 7.4;
+      const cellH = 10.5;
+      const gridX = (540 - COLS * cellW) / 2;
+      const gridY = 72;
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#f5e6ec";
+      ctx.font = "22px Consolas, monospace";
+      const shown = Math.min(TITLE_TEXT.length, Math.max(1, Math.floor(t * 7)));
+      ctx.fillText(TITLE_TEXT.slice(0, shown), 270, 40);
+
+      ctx.font = "bold 11px Consolas, monospace";
+      if (t < 10.6) {
+        for (const c of buildHeartCells(t)) {
+          const ch = WORD[(c.gx + c.gy * 3) % WORD.length];
+          ctx.fillStyle = pinkShade(c.l, 1);
+          ctx.fillText(ch, gridX + c.gx * cellW, gridY + c.gy * cellH);
+        }
+      } else {
+        if (!dissolving) {
+          dissolving = true;
+          particles = buildHeartCells(10.5)
+            .filter(() => Math.random() < 0.65)
+            .map((c) => ({
+              x: gridX + c.gx * cellW,
+              y: gridY + c.gy * cellH,
+              vx: 22 + Math.random() * 73,
+              phase: Math.random() * Math.PI * 2,
+              l: c.l,
+              ch: WORD[(c.gx + c.gy * 3) % WORD.length],
+            }));
+        }
+        const fade = Math.max(0, 1 - (t - 10.6) / 3.8);
+        for (const p of particles) {
+          p.vx += 55 * dt;
+          p.x += p.vx * dt;
+          p.y += Math.sin(t * 3 + p.phase) * 18 * dt;
+          if (fade > 0.04) {
+            ctx.fillStyle = pinkShade(p.l * fade, fade);
+            ctx.fillText(p.ch, p.x, p.y);
+          }
+        }
+      }
+
+      let textAlpha = easeOutCubic((t - 2.2) / 2.2);
+      if (t > 11.2) textAlpha *= Math.max(0, 1 - (t - 11.2) / 3.0);
+      if (textAlpha > 0.03) {
+        ctx.fillStyle = `rgba(255, 230, 240, ${textAlpha.toFixed(3)})`;
+        ctx.font = 'italic 36px "Times New Roman", Times, serif';
+        ctx.fillText(LOVE_TEXT, 270, 506);
+      }
+
+      ctx.fillStyle = "#110b12";
+      ctx.strokeStyle = "#322030";
+      ctx.lineWidth = 1;
+      ctx.fillRect(24, 548, 492, 194);
+      ctx.strokeRect(24, 548, 492, 194);
+
+      ctx.fillStyle = "#18101a";
+      ctx.fillRect(24, 548, 492, 28);
+      ctx.strokeRect(24, 548, 492, 28);
+
+      ["#ff5f56", "#ffbd2e", "#27c93f"].forEach((dot, i) => {
+        ctx.fillStyle = dot;
+        ctx.beginPath();
+        ctx.arc(40 + i * 16, 562, 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      ctx.fillStyle = "#9e8f9e";
+      ctx.font = "11px Consolas, monospace";
+      ctx.fillText("bloom.py — main()", 270, 562);
+
+      ctx.textAlign = "left";
+      const scroll = Math.floor(t * 1.4) % CODE_PREVIEW.length;
+      for (let row = 0; row < 8; row++) {
+        const idx = (scroll + row) % CODE_PREVIEW.length;
+        const [line, color] = CODE_PREVIEW[idx];
+        const ly = 594 + row * 18;
+        ctx.fillStyle = "#594a59";
+        ctx.fillText(String(idx + 1).padStart(2, " "), 36, ly);
+        ctx.fillStyle = color;
+        ctx.fillText(line, 60, ly);
+      }
+
+      ctx.restore();
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
